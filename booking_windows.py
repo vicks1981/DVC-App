@@ -14,13 +14,14 @@ Supports two calculation modes:
 import sys
 import json
 import argparse
-import calendar
 from datetime import datetime, date, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
+
+from date_utils import add_months, subtract_months
 
 console = Console()
 
@@ -42,22 +43,6 @@ def parse_args():
         help="Output raw window data as JSON."
     )
     return parser.parse_args()
-
-def add_months(source_date: date, months: int) -> date:
-    """Add N months to a date, clamping to the last valid day of the month."""
-    month = source_date.month - 1 + months
-    year = source_date.year + month // 12
-    month = month % 12 + 1
-    max_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(source_date.day, max_day))
-
-def subtract_months(source_date: date, months: int) -> date:
-    """Subtract N months from a date, clamping to the last valid day of the month."""
-    month = source_date.month - 1 - months
-    year = source_date.year + month // 12
-    month = month % 12 + 1
-    max_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(source_date.day, max_day))
 
 def parse_user_date(date_str: str) -> date:
     """Parse flexible date strings into a date object."""

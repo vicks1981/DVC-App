@@ -12,11 +12,12 @@ import signal
 import fcntl
 import shlex
 import subprocess
-import calendar
 from datetime import datetime, date, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+
+from date_utils import add_months, subtract_months
 
 DIR = Path(__file__).parent
 AUTH_STATE_FILE = DIR / "auth_state.json"
@@ -52,20 +53,6 @@ MONTH_NAMES = {
     5: "May", 6: "June", 7: "July", 8: "August",
     9: "September", 10: "October", 11: "November", 12: "December"
 }
-
-def add_months(source_date: date, months: int) -> date:
-    month = source_date.month - 1 + months
-    year = source_date.year + month // 12
-    month = month % 12 + 1
-    max_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(source_date.day, max_day))
-
-def subtract_months(source_date: date, months: int) -> date:
-    month = source_date.month - 1 - months
-    year = source_date.year + month // 12
-    month = month % 12 + 1
-    max_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(source_date.day, max_day))
 
 def calculate_windows(target_date_str: str = None):
     now_et = datetime.now(ET)

@@ -66,7 +66,8 @@ def create_watcher():
             room_type=payload.get("room_type", "studio"),
             check_in=payload.get("check_in", ""),
             check_out=payload.get("check_out", ""),
-            interval=int(payload.get("interval", 15))
+            interval=int(payload.get("interval", 15)),
+            views=payload.get("views", "")
         )
         return jsonify(result)
     except Exception as e:

@@ -644,6 +644,7 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
 
             resorts = ["VWL"]
             room_arg = "studio"
+            view_arg = ""
             check_in = "N/A"
             check_out = "N/A"
             interval = 15
@@ -653,6 +654,8 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
                     resorts = [r.strip().upper() for r in tokens[i + 1].split(",")]
                 elif tok == "--room" and i + 1 < len(tokens):
                     room_arg = tokens[i + 1]
+                elif tok == "--view" and i + 1 < len(tokens):
+                    view_arg = tokens[i + 1]
                 elif tok == "--start" and i + 1 < len(tokens):
                     check_in = tokens[i + 1]
                 elif tok == "--end" and i + 1 < len(tokens):
@@ -662,6 +665,10 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
                         interval = int(tokens[i + 1])
                     except ValueError:
                         pass
+
+            import availability as _avail
+            norm_views = _avail.normalize_views(view_arg)
+            view_labels = _avail.format_view_labels(norm_views)
 
             room_map = {
                 "studio": "Deluxe Studio",
@@ -676,6 +683,8 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
                 "resort_names": [RESORT_NAMES.get(c, c) for c in resorts],
                 "room_type": room_map.get(room_arg.lower(), room_arg.title()),
                 "room_arg": room_arg,
+                "views": norm_views,
+                "view_labels": view_labels,
                 "check_in": check_in,
                 "check_out": check_out,
                 "interval_minutes": interval,
@@ -739,7 +748,7 @@ def get_active_watchers() -> list[dict]:
     return active_list
 
 
-def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, interval: int = 15) -> dict:
+def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, interval: int = 15, views=None) -> dict:
     """Spawn a new background availability watcher process."""
     if not check_in or not check_out:
         raise ValueError("Check-in and check-out dates are required.")
@@ -759,6 +768,9 @@ def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, i
             f"Check-in date ({check_in}) is beyond the 11-month booking horizon ({farthest_11m.isoformat()})."
         )
 
+    import availability as _avail
+    norm_views = _avail.normalize_views(views)
+
     watcher_script = DIR / "watcher.py"
     cmd = [
         sys.executable,
@@ -769,6 +781,8 @@ def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, i
         "--end", check_out,
         "--interval", str(max(3, int(interval)))
     ]
+    if norm_views:
+        cmd.extend(["--view", ",".join(norm_views)])
 
     proc = subprocess.Popen(
         cmd,

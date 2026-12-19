@@ -67,7 +67,8 @@ def run_watcher(
     check_in: str,
     check_out: str,
     interval_minutes: int = 15,
-    run_once: bool = False
+    run_once: bool = False,
+    views: list = None
 ):
     """
     Main watcher loop. Checks availability periodically and fires notifications.
@@ -81,6 +82,8 @@ def run_watcher(
     normalized_resorts = [availability.resolve_resort_code(r) for r in resorts]
     resort_names = [availability.RESORT_MAP.get(c, c) for c in normalized_resorts]
     friendly_room = availability.ROOM_TYPES.get(room_type.lower(), room_type.title())
+    normalized_views = availability.normalize_views(views)
+    view_labels = availability.format_view_labels(normalized_views)
     started_at = datetime.now(ET).strftime("%b %d, %Y %I:%M %p %Z")
 
     state_entry = {
@@ -90,6 +93,8 @@ def run_watcher(
         "resort_names": resort_names,
         "room_type": friendly_room,
         "room_arg": room_type,
+        "views": normalized_views,
+        "view_labels": view_labels,
         "check_in": check_in,
         "check_out": check_out,
         "interval_minutes": interval_minutes,
@@ -111,10 +116,16 @@ def run_watcher(
     signal.signal(signal.SIGTERM, handle_stop)
     signal.signal(signal.SIGINT, handle_stop)
 
+    view_banner_line = (
+        f"View Filter: [bold magenta]{', '.join(view_labels)}[/bold magenta]\n"
+        if view_labels
+        else "View Filter: [dim]Any View[/dim]\n"
+    )
     banner = (
         f"[bold cyan]Disney Vacation Club - Availability Watcher[/bold cyan]\n"
         f"Watching: [bold green]{', '.join(normalized_resorts)}[/bold green]\n"
         f"Room Type: [bold yellow]{friendly_room}[/bold yellow]\n"
+        f"{view_banner_line}"
         f"Dates: [bold white]{check_in} -> {check_out}[/bold white]\n"
         f"Check Interval: [bold cyan]Every ~{interval_minutes} minutes[/bold cyan]\n"
         f"Alert Channel: [bold magenta]macOS Native Notifications[/bold magenta] (Glass chime)"
@@ -140,12 +151,20 @@ def run_watcher(
                     check_in=check_in,
                     check_out=check_out,
                     room_type=room_type,
-                    headed=False
+                    headed=False,
+                    views=normalized_views
                 )
                 session_alert_sent = False  # Reset session alert if successful
 
                 results = data.get("results", [])
-                open_rooms = [r for r in results if r.get("is_available")]
+                open_rooms = [
+                    r for r in results
+                    if r.get("is_available") and r.get("matches_view", True)
+                ]
+                other_open_rooms = [
+                    r for r in results
+                    if r.get("is_available") and not r.get("matches_view", True)
+                ]
                 checked_str = datetime.now(ET).strftime("%I:%M:%S %p %Z")
                 state_entry["last_checked"] = checked_str
                 state_entry["latest_results"] = results
@@ -176,9 +195,17 @@ def run_watcher(
                             )
                             previously_available.add(room_key)
                 else:
-                    console.print("[dim]No openings found yet (all waitlist/unavailable).[/dim]")
+                    if other_open_rooms:
+                        console.print(
+                            f"[dim]No openings matching view filter ({len(other_open_rooms)} other view(s) open but excluded).[/dim]"
+                        )
+                        state_entry["status_text"] = (
+                            f"No matching views open ({len(other_open_rooms)} other view(s) excluded)"
+                        )
+                    else:
+                        console.print("[dim]No openings found yet (all waitlist/unavailable).[/dim]")
+                        state_entry["status_text"] = "No openings found yet (Waitlist Only)"
                     state_entry["status"] = "sleeping"
-                    state_entry["status_text"] = "No openings found yet (Waitlist Only)"
                     # If a room was previously available but is now gone, reset tracking
                     previously_available.clear()
 
@@ -225,6 +252,7 @@ def main():
     parser = argparse.ArgumentParser(description="Watch DVC room availability and send alerts")
     parser.add_argument("--resort", default="VWL", help="Resort code(s), comma-separated (e.g., VWL,RIV,BLT)")
     parser.add_argument("--room", default="studio", help="Room type: studio, 1-bed, 2-bed, 3-bed")
+    parser.add_argument("--view", default="", help="Optional view filter(s), comma-separated (e.g., resort,preferred,theme-park,savanna)")
     parser.add_argument("--start", required=True, help="Check-in date (YYYY-MM-DD)")
     parser.add_argument("--end", required=True, help="Check-out date (YYYY-MM-DD)")
     parser.add_argument("--interval", type=int, default=15, help="Check interval in minutes (default: 15)")
@@ -232,6 +260,7 @@ def main():
 
     args = parser.parse_args()
     resorts = [r.strip() for r in args.resort.split(",")]
+    views = availability.normalize_views(args.view)
 
     run_watcher(
         resorts=resorts,
@@ -239,7 +268,8 @@ def main():
         check_in=args.start,
         check_out=args.end,
         interval_minutes=args.interval,
-        run_once=args.once
+        run_once=args.once,
+        views=views
     )
 
 if __name__ == "__main__":

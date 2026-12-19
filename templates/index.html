@@ -355,7 +355,7 @@
 
       <!-- Collapsible New Alert Form -->
       <div id="new-alert-form" class="hidden bg-slate-50 border-b border-slate-200 px-6 py-5">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
           <!-- Multi-Select Resort Dropdown -->
           <div class="relative" id="resort-multiselect-wrapper">
             <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Resorts</label>
@@ -386,7 +386,7 @@
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Room Category</label>
+            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Room Size</label>
             <select id="alert-room" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-dvc-blue focus:outline-none h-[38px]">
               <option value="studio">Deluxe Studio</option>
               <option value="1-bed">1-Bedroom Villa</option>
@@ -394,6 +394,28 @@
               <option value="3-bed">3-Bedroom Grand Villa</option>
             </select>
           </div>
+
+          <!-- Multi-Select View / Category Dropdown -->
+          <div class="relative" id="view-multiselect-wrapper">
+            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">View / Category</label>
+            <button type="button" onclick="toggleViewDropdown(event)" id="view-dropdown-btn"
+              class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-dvc-blue focus:outline-none flex items-center justify-between text-left h-[38px]">
+              <span id="view-dropdown-label" class="truncate text-slate-500">Any View</span>
+              <i class="fa-solid fa-chevron-down text-xs text-slate-400 ml-2 shrink-0"></i>
+            </button>
+
+            <!-- View Dropdown Menu -->
+            <div id="view-dropdown-menu" class="hidden absolute left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
+              <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                <span class="font-semibold text-slate-600">Filter by View</span>
+                <button type="button" onclick="clearViewSelection()" class="text-dvc-blue hover:underline font-medium">Any View</button>
+              </div>
+              <div id="view-checkbox-list" class="max-h-64 overflow-y-auto divide-y divide-slate-100 p-1.5">
+                <!-- Populated via JS -->
+              </div>
+            </div>
+          </div>
+
           <div>
             <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Check-In Date</label>
             <input type="date" id="alert-checkin"
@@ -405,10 +427,10 @@
               class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-dvc-blue focus:outline-none h-[38px]" />
           </div>
           <div class="flex gap-2">
-            <div class="w-24">
-              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Interval (m)</label>
+            <div class="w-20">
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Min</label>
               <input type="number" id="alert-interval" value="15" min="3" max="120"
-                class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-dvc-blue focus:outline-none h-[38px]" />
+                class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-dvc-blue focus:outline-none h-[38px]" />
             </div>
             <button onclick="startNewWatcher()" class="flex-1 bg-dvc-blue hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg text-sm transition active:scale-95 h-[38px] mt-auto">
               Start
@@ -638,6 +660,7 @@
 
     function toggleResortDropdown(e) {
       e.stopPropagation();
+      document.getElementById('view-dropdown-menu')?.classList.add('hidden');
       const menu = document.getElementById('resort-dropdown-menu');
       menu.classList.toggle('hidden');
     }
@@ -683,11 +706,96 @@
       }
     }
 
+    const DVC_VIEWS = [
+      { key: 'resort',      label: 'Resort View / Standard',           short: 'Resort View' },
+      { key: 'preferred',   label: 'Preferred View',                   short: 'Preferred' },
+      { key: 'theme-park',  label: 'Theme Park View',                  short: 'Theme Park' },
+      { key: 'lake',        label: 'Lake / Pool / Garden View',        short: 'Lake / Pool' },
+      { key: 'savanna',     label: 'Savanna View',                     short: 'Savanna' },
+      { key: 'boardwalk',   label: 'BoardWalk View',                   short: 'BoardWalk' },
+      { key: 'value',       label: 'Value (AKV)',                      short: 'Value' },
+      { key: 'club',        label: 'Club Level (AKV)',                 short: 'Club Level' },
+      { key: 'hospitality', label: 'Near Hospitality House (OKW)',     short: 'Hospitality' },
+      { key: 'ocean',       label: 'Ocean / Island View (AUL / VB)',   short: 'Ocean / Island' },
+      { key: 'tower',       label: 'Tower / Duo Studio',               short: 'Tower / Duo' },
+      { key: 'lock-off',    label: 'Lock-Off',                         short: 'Lock-Off' },
+      { key: 'dedicated',   label: 'Dedicated',                        short: 'Dedicated' }
+    ];
+
+    let selectedViews = new Set();
+
+    function initViewMultiSelect() {
+      const listEl = document.getElementById('view-checkbox-list');
+      if (!listEl) return;
+      listEl.innerHTML = '';
+
+      DVC_VIEWS.forEach(v => {
+        const checked = selectedViews.has(v.key);
+        const label = document.createElement('label');
+        label.className = "flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-slate-50 cursor-pointer select-none text-xs";
+        label.innerHTML = `
+          <input type="checkbox" value="${v.key}" ${checked ? 'checked' : ''}
+            onchange="toggleViewSelection('${v.key}', this.checked)"
+            class="rounded border-slate-300 text-dvc-blue focus:ring-dvc-blue h-4 w-4" />
+          <span class="text-slate-700 font-medium truncate">${v.label}</span>
+        `;
+        listEl.appendChild(label);
+      });
+
+      updateViewDropdownLabel();
+    }
+
+    function toggleViewDropdown(e) {
+      e.stopPropagation();
+      document.getElementById('resort-dropdown-menu')?.classList.add('hidden');
+      document.getElementById('view-dropdown-menu')?.classList.toggle('hidden');
+    }
+
+    function toggleViewSelection(key, isChecked) {
+      if (isChecked) {
+        selectedViews.add(key);
+      } else {
+        selectedViews.delete(key);
+      }
+      updateViewDropdownLabel();
+    }
+
+    function clearViewSelection() {
+      selectedViews.clear();
+      initViewMultiSelect();
+    }
+
+    function updateViewDropdownLabel() {
+      const labelEl = document.getElementById('view-dropdown-label');
+      if (!labelEl) return;
+      const keys = Array.from(selectedViews);
+      if (keys.length === 0) {
+        labelEl.innerText = 'Any View';
+        labelEl.classList.add('text-slate-500');
+      } else if (keys.length === 1) {
+        const v = DVC_VIEWS.find(x => x.key === keys[0]);
+        labelEl.innerText = v ? v.short : keys[0];
+        labelEl.classList.remove('text-slate-500');
+      } else if (keys.length === 2) {
+        const names = keys.map(k => (DVC_VIEWS.find(x => x.key === k)?.short || k));
+        labelEl.innerText = names.join(', ');
+        labelEl.classList.remove('text-slate-500');
+      } else {
+        labelEl.innerText = `${keys.length} Views Selected`;
+        labelEl.classList.remove('text-slate-500');
+      }
+    }
+
     document.addEventListener('click', (e) => {
       const wrapper = document.getElementById('resort-multiselect-wrapper');
       const menu = document.getElementById('resort-dropdown-menu');
       if (wrapper && menu && !wrapper.contains(e.target)) {
         menu.classList.add('hidden');
+      }
+      const viewWrapper = document.getElementById('view-multiselect-wrapper');
+      const viewMenu = document.getElementById('view-dropdown-menu');
+      if (viewWrapper && viewMenu && !viewWrapper.contains(e.target)) {
+        viewMenu.classList.add('hidden');
       }
     });
 
@@ -695,6 +803,7 @@
       const form = document.getElementById('new-alert-form');
       form.classList.toggle('hidden');
       initResortMultiSelect();
+      initViewMultiSelect();
     }
 
     async function pollWatchers() {
@@ -797,10 +906,19 @@
         ).join(' ');
 
         const resortNames = (w.resort_names || []).join(', ');
+        const viewLabels = (w.view_labels || []);
+        const viewBadges = viewLabels.length > 0
+          ? viewLabels.map(vl =>
+              `<span class="text-xs font-semibold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full"><i class="fa-solid fa-eye mr-1 text-[10px]"></i>${vl}</span>`
+            ).join(' ')
+          : '';
 
         let resultsHtml = '';
         if (w.latest_results && w.latest_results.length > 0) {
-          const items = w.latest_results.map(r => {
+          const matching = w.latest_results.filter(r => r.matches_view !== false);
+          const excluded = w.latest_results.filter(r => r.matches_view === false);
+
+          const matchingItems = matching.map(r => {
             const pillClass = r.is_available
               ? 'bg-green-100 text-green-800 border-green-300 font-bold'
               : 'bg-slate-100 text-slate-600 border-slate-200';
@@ -813,7 +931,21 @@
               </span>
             `;
           }).join('');
-          resultsHtml = `<div class="mt-3 pt-3 border-t border-slate-200/70 flex flex-wrap gap-2">${items}</div>`;
+
+          const excludedNote = excluded.length > 0 ? `
+            <div class="w-full text-[11px] text-slate-400 mt-1">
+              <i class="fa-solid fa-filter mr-1"></i>Excluded by view filter:
+              ${excluded.map(r => `${r.resort_code} ${r.room_type} (${r.status})`).join(', ')}
+            </div>
+          ` : '';
+
+          const noMatchNote = (matching.length === 0 && excluded.length > 0) ? `
+            <span class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border bg-amber-50 text-amber-800 border-amber-200">
+              No rooms matched selected view filter
+            </span>
+          ` : '';
+
+          resultsHtml = `<div class="mt-3 pt-3 border-t border-slate-200/70 flex flex-wrap gap-2">${matchingItems}${noMatchNote}${excludedNote}</div>`;
         }
 
         const bookBtn = isAvail ? `
@@ -833,6 +965,7 @@
                 ${resortCodes}
                 <span class="font-bold text-slate-900 text-sm">${resortNames}</span>
                 <span class="text-xs font-semibold bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full">${w.room_type}</span>
+                ${viewBadges}
               </div>
               <div class="flex flex-wrap items-center gap-4 text-xs text-slate-600 font-medium">
                 <span><i class="fa-regular fa-calendar text-dvc-blue mr-1"></i> ${w.check_in} &rarr; ${w.check_out}</span>
@@ -869,6 +1002,7 @@
         return;
       }
       const resorts = codes.join(',');
+      const views = Array.from(selectedViews).join(',');
       const room_type = document.getElementById('alert-room').value;
       const check_in = document.getElementById('alert-checkin').value;
       const check_out = document.getElementById('alert-checkout').value;
@@ -884,7 +1018,7 @@
         const res = await fetch('/api/watchers', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ resorts, room_type, check_in, check_out, interval })
+          body: JSON.stringify({ resorts, room_type, views, check_in, check_out, interval })
         });
         const result = await res.json();
         if (!res.ok) {
@@ -892,6 +1026,7 @@
           return;
         }
         document.getElementById('resort-dropdown-menu').classList.add('hidden');
+        document.getElementById('view-dropdown-menu').classList.add('hidden');
         document.getElementById('new-alert-form').classList.add('hidden');
         showToast('✓ Availability alert started! Checking DVC now...', 'check');
         setTimeout(pollWatchers, 800);
@@ -1114,6 +1249,7 @@
 
     window.addEventListener('DOMContentLoaded', () => {
       initResortMultiSelect();
+      initViewMultiSelect();
       loadData();
       setInterval(pollWatchers, 5000);
     });

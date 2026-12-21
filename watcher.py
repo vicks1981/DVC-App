@@ -128,7 +128,7 @@ def run_watcher(
         f"{view_banner_line}"
         f"Dates: [bold white]{check_in} -> {check_out}[/bold white]\n"
         f"Check Interval: [bold cyan]Every ~{interval_minutes} minutes[/bold cyan]\n"
-        f"Alert Channel: [bold magenta]macOS Native Notifications[/bold magenta] (Glass chime)"
+        f"Alert Channel: [bold magenta]{notifications.get_active_channel_summary()}[/bold magenta]"
     )
     console.print(Panel.fit(banner, border_style="cyan"))
 

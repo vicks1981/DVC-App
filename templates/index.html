@@ -335,7 +335,7 @@
     <div id="alerts-section" class="bg-white rounded-2xl shadow-sm border border-slate-200 scroll-mt-20">
       <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
             <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
               <i class="fa-solid fa-bell text-dvc-blue"></i>
               <span>Live Availability Alerts</span>
@@ -343,14 +343,50 @@
             <span id="alerts-count-badge" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
               <span>0 Running</span>
             </span>
+            <span id="imessage-status-badge" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500">
+              <i class="fa-solid fa-comment text-[10px]"></i>
+              <span>iMessage Off</span>
+            </span>
           </div>
-          <p class="text-xs text-slate-500 mt-0.5">Active background watchers checking DVC room openings &amp; firing native macOS notifications</p>
+          <p class="text-xs text-slate-500 mt-0.5">Active background watchers checking DVC room openings &amp; firing macOS + iMessage alerts</p>
         </div>
 
-        <button onclick="toggleNewAlertForm()" class="inline-flex items-center gap-1.5 bg-dvc-navy hover:bg-dvc-dark text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition active:scale-95">
-          <i class="fa-solid fa-plus"></i>
-          <span>New Availability Alert</span>
-        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="toggleImessageSettings()" class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold px-3 py-2 rounded-lg transition active:scale-95">
+            <i class="fa-solid fa-mobile-screen-button text-emerald-600"></i>
+            <span>iMessage Alerts</span>
+          </button>
+          <button onclick="toggleNewAlertForm()" class="inline-flex items-center gap-1.5 bg-dvc-navy hover:bg-dvc-dark text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition active:scale-95">
+            <i class="fa-solid fa-plus"></i>
+            <span>New Availability Alert</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Collapsible iMessage Settings Panel -->
+      <div id="imessage-settings-panel" class="hidden bg-emerald-50/50 border-b border-emerald-200 px-6 py-4">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div class="flex-1 max-w-xl">
+            <label for="imessage-recipient-input" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <i class="fa-solid fa-comment text-emerald-600 mr-1"></i> iPhone Number or Apple ID Email (iMessage)
+            </label>
+            <input type="text" id="imessage-recipient-input" placeholder="e.g. +14195551234 or you@icloud.com (comma-separated for multiple)"
+              class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+            <p class="text-[11px] text-slate-500 mt-1.5">
+              Sends directly from macOS Messages on this Mac to your iPhone &amp; Apple Watch. Leave blank to disable iMessage. Saved locally to <code class="font-mono text-slate-700">.env</code> (ignored by git).
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="saveImessageSettings()" class="inline-flex items-center gap-1.5 bg-dvc-navy hover:bg-dvc-dark text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition active:scale-95">
+              <i class="fa-solid fa-floppy-disk"></i>
+              <span>Save</span>
+            </button>
+            <button type="button" id="test-imessage-btn" onclick="sendTestImessage()" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition active:scale-95">
+              <i class="fa-solid fa-paper-plane"></i>
+              <span>Send Test iMessage</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Collapsible New Alert Form -->
@@ -605,9 +641,88 @@
         alertCo.value = d2.toISOString().split('T')[0];
       }
 
-      // Render trips & watchers
+      // Render trips, watchers, & notification settings
       renderTrips();
       renderWatchers(data.watchers || []);
+      renderNotificationSettings(data.notification_settings || null);
+    }
+
+    function renderNotificationSettings(settings) {
+      if (!settings) return;
+      const badge = document.getElementById('imessage-status-badge');
+      const input = document.getElementById('imessage-recipient-input');
+      if (input && document.activeElement !== input) {
+        input.value = settings.imessage_recipient || '';
+      }
+      if (badge) {
+        if (settings.imessage_enabled) {
+          badge.className = "inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200";
+          badge.innerHTML = `<i class="fa-solid fa-comment text-[10px]"></i><span>iMessage Active</span>`;
+        } else {
+          badge.className = "inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500";
+          badge.innerHTML = `<i class="fa-solid fa-comment text-[10px]"></i><span>iMessage Off</span>`;
+        }
+      }
+    }
+
+    function toggleImessageSettings() {
+      const panel = document.getElementById('imessage-settings-panel');
+      if (panel) panel.classList.toggle('hidden');
+    }
+
+    async function saveImessageSettings() {
+      const input = document.getElementById('imessage-recipient-input');
+      const recipient = input ? input.value.trim() : '';
+      try {
+        const res = await fetch('/api/notifications/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imessage_recipient: recipient })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || 'Failed to save iMessage settings.', 'error');
+          return;
+        }
+        renderNotificationSettings(data);
+        if (data.imessage_enabled) {
+          showToast(`✓ iMessage alerts enabled for ${data.imessage_recipient}`, 'check');
+        } else {
+          showToast('iMessage alerts disabled.', 'check');
+        }
+      } catch (e) {
+        showToast('Error saving iMessage settings.', 'error');
+      }
+    }
+
+    async function sendTestImessage() {
+      const input = document.getElementById('imessage-recipient-input');
+      const btn = document.getElementById('test-imessage-btn');
+      const recipient = input ? input.value.trim() : '';
+      if (!recipient) {
+        showToast('Enter your iPhone number or Apple ID email first.', 'error');
+        return;
+      }
+      if (btn) btn.disabled = true;
+      showToast('Sending test iMessage via macOS Messages...', 'spin');
+      try {
+        const res = await fetch('/api/notifications/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imessage_recipient: recipient })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || 'Could not send test iMessage.', 'error');
+          return;
+        }
+        if (data.settings) renderNotificationSettings(data.settings);
+        showToast('✓ Test iMessage sent! Check your iPhone.', 'check');
+      } catch (e) {
+        showToast('Error sending test iMessage.', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     const DVC_RESORTS = [

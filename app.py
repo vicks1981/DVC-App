@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.panel import Panel
 
 import dvc_service
+import notifications
 
 console = Console()
 app = Flask(__name__, template_folder="templates")
@@ -31,6 +32,7 @@ def get_data():
         except Exception as e:
             return jsonify({"error": str(e), "session_expired": True}), 500
     data["watchers"] = dvc_service.get_active_watchers()
+    data["notification_settings"] = notifications.get_notification_settings()
     return jsonify(data)
 
 @app.route("/api/refresh", methods=["POST"])
@@ -38,6 +40,7 @@ def refresh_data():
     try:
         data = dvc_service.fetch_live_data()
         data["watchers"] = dvc_service.get_active_watchers()
+        data["notification_settings"] = notifications.get_notification_settings()
         return jsonify(data)
     except PermissionError as e:
         return jsonify({"error": str(e), "session_expired": True}), 401
@@ -49,9 +52,45 @@ def login_disney():
     try:
         data = dvc_service.interactive_login_and_sync()
         data["watchers"] = dvc_service.get_active_watchers()
+        data["notification_settings"] = notifications.get_notification_settings()
         return jsonify(data)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+@app.route("/api/notifications/settings", methods=["GET"])
+def get_notification_settings():
+    return jsonify(notifications.get_notification_settings())
+
+@app.route("/api/notifications/settings", methods=["POST"])
+def update_notification_settings():
+    payload = request.get_json(silent=True) or {}
+    try:
+        recipient = payload.get("imessage_recipient", "")
+        settings = notifications.save_imessage_recipient(recipient)
+        return jsonify(settings)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/notifications/test", methods=["POST"])
+def test_notification():
+    payload = request.get_json(silent=True) or {}
+    recipient = payload.get("imessage_recipient")
+    if recipient is not None:
+        notifications.save_imessage_recipient(recipient)
+
+    settings = notifications.get_notification_settings()
+    if not settings.get("imessage_enabled"):
+        return jsonify({"error": "Please enter your iPhone number or Apple ID email first."}), 400
+
+    res = notifications.notify(
+        title="DVC Tracker Test Alert",
+        message="iMessage alerts are active! You will receive a text here the moment a watched DVC room opens up."
+    )
+    if not res.get("imessage"):
+        err_list = res.get("imessage_errors") or ["Could not send iMessage via Messages.app."]
+        return jsonify({"error": "; ".join(err_list), "results": res}), 500
+
+    return jsonify({"status": "sent", "settings": settings, "results": res})
 
 @app.route("/api/watchers", methods=["GET"])
 def list_watchers():

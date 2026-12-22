@@ -18,36 +18,11 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 
+from dvc_constants import AUTH_STATE_FILE, MONTH_NAMES, RESORT_NAMES
+
 console = Console()
 
-AUTH_STATE_FILE = Path(__file__).parent / "auth_state.json"
 DVC_POINTS_URL = "https://disneyvacationclub.disney.go.com/home/points/"
-
-RESORT_NAMES = {
-    "VWL": "Boulder Ridge Villas at Disney's Wilderness Lodge",
-    "CCV": "Copper Creek Villas & Cabins at Disney's Wilderness Lodge",
-    "BLT": "Bay Lake Tower at Disney's Contemporary Resort",
-    "AKV": "Disney's Animal Kingdom Villas",
-    "BCV": "Disney's Beach Club Villas",
-    "BWV": "Disney's BoardWalk Villas",
-    "OKW": "Disney's Old Key West Resort",
-    "SSR": "Disney's Saratoga Springs Resort & Spa",
-    "PVB": "Disney's Polynesian Villas & Bungalows",
-    "RIV": "Disney's Riviera Resort",
-    "VGF": "The Villas at Disney's Grand Floridian Resort & Spa",
-    "VGC": "The Villas at Disney's Grand Californian Hotel & Spa",
-    "VDH": "The Villas at Disneyland Hotel",
-    "HHI": "Disney's Hilton Head Island Resort",
-    "VB": "Disney's Vero Beach Resort",
-    "AUL": "Aulani, Disney Vacation Club Villas",
-    "CFW": "The Cabins at Disney's Fort Wilderness Resort"
-}
-
-MONTH_NAMES = {
-    1: "January", 2: "February", 3: "March", 4: "April",
-    5: "May", 6: "June", 7: "July", 8: "August",
-    9: "September", 10: "October", 11: "November", 12: "December"
-}
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Check DVC Points headlessly using saved session.")

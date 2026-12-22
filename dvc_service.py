@@ -12,15 +12,23 @@ import signal
 import fcntl
 import shlex
 import subprocess
-from datetime import datetime, date, time
+from datetime import datetime, date, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 from date_utils import add_months, subtract_months
+from dvc_constants import (
+    AUTH_STATE_FILE,
+    MONTH_NAMES,
+    RESORT_NAMES,
+    ROOM_CODE_MAP,
+    canonical_resort_code,
+    get_resort_name,
+    save_auth_state_locked,
+)
 
 DIR = Path(__file__).parent
-AUTH_STATE_FILE = DIR / "auth_state.json"
 CACHE_FILE = DIR / "data_cache.json"
 WATCHER_STATE_FILE = DIR / "watcher_state.json"
 ET = ZoneInfo("America/New_York")
@@ -28,34 +36,8 @@ ET = ZoneInfo("America/New_York")
 DVC_POINTS_URL = "https://disneyvacationclub.disney.go.com/home/points/"
 DVC_HOME_URL = "https://disneyvacationclub.disney.go.com/home/"
 
-RESORT_NAMES = {
-    "VWL": "Boulder Ridge Villas at Disney's Wilderness Lodge",
-    "CCV": "Copper Creek Villas & Cabins at Disney's Wilderness Lodge",
-    "BLT": "Bay Lake Tower at Disney's Contemporary Resort",
-    "AKV": "Disney's Animal Kingdom Villas",
-    "BCV": "Disney's Beach Club Villas",
-    "BWV": "Disney's BoardWalk Villas",
-    "OKW": "Disney's Old Key West Resort",
-    "SSR": "Disney's Saratoga Springs Resort & Spa",
-    "PVB": "Disney's Polynesian Villas & Bungalows",
-    "RIV": "Disney's Riviera Resort",
-    "VGF": "The Villas at Disney's Grand Floridian Resort & Spa",
-    "VGC": "The Villas at Disney's Grand Californian Hotel & Spa",
-    "VDH": "The Villas at Disneyland Hotel",
-    "HHI": "Disney's Hilton Head Island Resort",
-    "VB": "Disney's Vero Beach Resort",
-    "AUL": "Aulani, Disney Vacation Club Villas",
-    "CFW": "The Cabins at Disney's Fort Wilderness Resort"
-}
-
-MONTH_NAMES = {
-    1: "January", 2: "February", 3: "March", 4: "April",
-    5: "May", 6: "June", 7: "July", 8: "August",
-    9: "September", 10: "October", 11: "November", 12: "December"
-}
-
-def calculate_windows(target_date_str: str = None):
-    now_et = datetime.now(ET)
+def calculate_windows(target_date_str: str = None, now_et: datetime = None):
+    now_et = now_et or datetime.now(ET)
     today_et = now_et.date()
 
     if target_date_str:
@@ -90,8 +72,8 @@ def calculate_windows(target_date_str: str = None):
             }
         }
     else:
-        # Today's horizons
-        effective_date = today_et if now_et.hour >= 8 else subtract_months(today_et, 0)
+        # Today's horizons (before 8:00 AM ET, today's new check-in date has not unlocked yet)
+        effective_date = today_et if now_et.hour >= 8 else (today_et - timedelta(days=1))
         farthest_11m = add_months(effective_date, 11)
         farthest_7m = add_months(effective_date, 7)
 
@@ -99,6 +81,7 @@ def calculate_windows(target_date_str: str = None):
             "mode": "today",
             "today": today_et.strftime("%A, %B %d, %Y"),
             "now_et": now_et.strftime("%b %d, %Y %I:%M %p %Z"),
+            "before_8am_et": now_et.hour < 8,
             "farthest_11m": farthest_11m.strftime("%A, %B %d, %Y"),
             "farthest_11m_iso": farthest_11m.isoformat(),
             "farthest_7m": farthest_7m.strftime("%A, %B %d, %Y"),
@@ -124,18 +107,6 @@ def save_cache_data(data: dict):
     with open(CACHE_FILE, "w") as f:
         json.dump(data, f, indent=2)
 
-ROOM_CODE_MAP = {
-    "XA": "Deluxe Studio",
-    "ST": "Deluxe Studio",
-    "DS": "Deluxe Studio",
-    "1B": "1-Bedroom Villa",
-    "2B": "2-Bedroom Villa",
-    "3B": "3-Bedroom Grand Villa",
-    "GV": "3-Bedroom Grand Villa",
-    "TOW": "Tower Studio",
-    "CAB": "Cabin",
-}
-
 def _format_trip_date(date_str: str) -> str:
     """Format YYYY-MM-DD into a friendly 'Jul 14, 2027' date string if applicable."""
     if not date_str or date_str == "N/A":
@@ -150,14 +121,15 @@ def _normalize_reservation(r: dict) -> dict:
     """Normalize a reservation dictionary from DVC API responses (including nested stayDetails)."""
     stay = r.get("stayDetails") if isinstance(r.get("stayDetails"), dict) else {}
 
-    resort_code = stay.get("resortCode") or r.get("resortCode") or ""
+    raw_resort_code = stay.get("resortCode") or r.get("resortCode") or ""
+    resort_code = canonical_resort_code(raw_resort_code)
     resort_name = (
         stay.get("destinationName")
         or stay.get("resortName")
         or r.get("destinationName")
         or r.get("resortName")
         or r.get("resort")
-        or RESORT_NAMES.get(resort_code, resort_code or "Unknown Resort")
+        or get_resort_name(resort_code)
     )
     raw_ci = (
         stay.get("checkInDate")
@@ -259,9 +231,10 @@ def _build_result_data(
     existing_cache: dict = None
 ) -> dict:
     """Build normalized dashboard payload from captured DVC API responses."""
-    member_name = "Daniel Vickers"
-    use_year_month_name = "March"
-    home_resort_name = "Boulder Ridge Villas at Disney's Wilderness Lodge"
+    cached_member = (existing_cache or {}).get("member") or {}
+    member_name = cached_member.get("name") or "DVC Member"
+    use_year_month_name = cached_member.get("use_year_month") or "N/A"
+    home_resort_name = cached_member.get("home_resort") or "Home Resort"
 
     try:
         member_data = profile_details.get("memberData", [{}])[0].get("memberDetail", {}).get("getMemberDetailReturn", {})
@@ -277,9 +250,15 @@ def _build_result_data(
     except Exception:
         pass
 
-    membership_id = membership_details.get("membershipId", "506080513403") if membership_details else "506080513403"
+    membership_id = (
+        membership_details.get("membershipId")
+        if membership_details else None
+    ) or cached_member.get("membership_id") or "N/A"
     avail_to_book = membership_details.get("vacationPointsAvailableToBook", 0) if membership_details else 0
-    banking_deadline = membership_details.get("currentUseYearBankingWindowCloses", "2026-10-31") if membership_details else "2026-10-31"
+    banking_deadline = (
+        membership_details.get("currentUseYearBankingWindowCloses")
+        if membership_details else None
+    ) or cached_member.get("banking_deadline") or "N/A"
 
     points_by_year = []
     points_per_use_date = membership_details.get("pointsInContractsPerUseDate", []) if membership_details else []
@@ -288,8 +267,8 @@ def _build_result_data(
         use_year = str(entry.get("useDate", ""))
         for c in entry.get("contracts", []):
             contract_id = str(c.get("contractId", c.get("addOnId", "")))
-            resort_code = c.get("resortCode", "VWL")
-            r_name = RESORT_NAMES.get(resort_code, resort_code)
+            resort_code = canonical_resort_code(c.get("resortCode", "")) or "VWL"
+            r_name = get_resort_name(resort_code)
             home_resort_name = r_name
 
             annual = c.get("annualPointsAllotment", 0)
@@ -457,10 +436,7 @@ def fetch_live_data():
                 "Could not retrieve DVC Points payload (your Disney session may have expired). Click 'Sign In to Disney' to re-authenticate."
             )
 
-        try:
-            context.storage_state(path=str(AUTH_STATE_FILE))
-        except Exception:
-            pass
+        save_auth_state_locked(context, AUTH_STATE_FILE)
 
         browser.close()
 
@@ -583,10 +559,7 @@ def interactive_login_and_sync() -> dict:
             pass
 
         # Save fresh authenticated session state
-        try:
-            context.storage_state(path=str(AUTH_STATE_FILE))
-        except Exception:
-            pass
+        save_auth_state_locked(context, AUTH_STATE_FILE)
 
         browser.close()
 
@@ -645,17 +618,20 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
             resorts = ["VWL"]
             room_arg = "studio"
             view_arg = ""
+            alert_partial = False
             check_in = "N/A"
             check_out = "N/A"
             interval = 15
 
             for i, tok in enumerate(tokens):
                 if tok == "--resort" and i + 1 < len(tokens):
-                    resorts = [r.strip().upper() for r in tokens[i + 1].split(",")]
+                    resorts = [canonical_resort_code(r) for r in tokens[i + 1].split(",")]
                 elif tok == "--room" and i + 1 < len(tokens):
                     room_arg = tokens[i + 1]
                 elif tok == "--view" and i + 1 < len(tokens):
                     view_arg = tokens[i + 1]
+                elif tok == "--partial":
+                    alert_partial = True
                 elif tok == "--start" and i + 1 < len(tokens):
                     check_in = tokens[i + 1]
                 elif tok == "--end" and i + 1 < len(tokens):
@@ -680,11 +656,12 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
                 "id": f"watcher_{pid}",
                 "pid": pid,
                 "resorts": resorts,
-                "resort_names": [RESORT_NAMES.get(c, c) for c in resorts],
+                "resort_names": [get_resort_name(c) for c in resorts],
                 "room_type": room_map.get(room_arg.lower(), room_arg.title()),
                 "room_arg": room_arg,
                 "views": norm_views,
                 "view_labels": view_labels,
+                "alert_partial": alert_partial,
                 "check_in": check_in,
                 "check_out": check_out,
                 "interval_minutes": interval,
@@ -695,7 +672,8 @@ def _discover_unregistered_watchers(known_pids: set[int]) -> list[dict]:
                 "last_checked": None,
                 "next_check": None,
                 "latest_results": [],
-                "open_rooms_count": 0
+                "open_rooms_count": 0,
+                "partial_rooms_count": 0
             })
     except Exception:
         pass
@@ -748,7 +726,15 @@ def get_active_watchers() -> list[dict]:
     return active_list
 
 
-def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, interval: int = 15, views=None) -> dict:
+def start_watcher(
+    resorts: str,
+    room_type: str,
+    check_in: str,
+    check_out: str,
+    interval: int = 15,
+    views=None,
+    alert_partial: bool = False
+) -> dict:
     """Spawn a new background availability watcher process."""
     if not check_in or not check_out:
         raise ValueError("Check-in and check-out dates are required.")
@@ -783,6 +769,8 @@ def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, i
     ]
     if norm_views:
         cmd.extend(["--view", ",".join(norm_views)])
+    if alert_partial:
+        cmd.append("--partial")
 
     proc = subprocess.Popen(
         cmd,
@@ -797,6 +785,40 @@ def start_watcher(resorts: str, room_type: str, check_in: str, check_out: str, i
         "id": f"watcher_{proc.pid}",
         "status": "started"
     }
+
+
+def _parse_watcher_pid(watcher_id: str):
+    """Extract numeric PID from watcher ID ('watcher_12345') or string PID."""
+    raw = str(watcher_id or "")
+    if raw.startswith("watcher_"):
+        raw = raw.split("_", 1)[1]
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def wake_watcher(watcher_id: str) -> bool:
+    """Signal a sleeping watcher via SIGUSR1 to perform an immediate availability check."""
+    pid = _parse_watcher_pid(watcher_id)
+    if not pid or not _is_pid_alive(pid):
+        return False
+    if not hasattr(signal, "SIGUSR1"):
+        return False
+    try:
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except Exception:
+        return False
+
+
+def wake_errored_watchers() -> int:
+    """Wake all active watchers currently in error state (e.g., right after re-logging into Disney)."""
+    woken = 0
+    for w in get_active_watchers():
+        if w.get("status") == "error" and wake_watcher(w.get("id", "")):
+            woken += 1
+    return woken
 
 
 def stop_watcher(watcher_id: str) -> bool:

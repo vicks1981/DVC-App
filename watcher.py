@@ -15,6 +15,7 @@ import random
 import signal
 import fcntl
 import argparse
+import threading
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -68,14 +69,16 @@ def run_watcher(
     check_out: str,
     interval_minutes: int = 15,
     run_once: bool = False,
-    views: list = None
+    views: list = None,
+    alert_partial: bool = False
 ):
     """
     Main watcher loop. Checks availability periodically and fires notifications.
     """
     # Track which rooms were already alerted to avoid notification spam
-    previously_available = set()
+    previously_alerted = set()
     session_alert_sent = False
+    wake_event = threading.Event()
 
     pid = os.getpid()
     watcher_id = f"watcher_{pid}"
@@ -95,6 +98,7 @@ def run_watcher(
         "room_arg": room_type,
         "views": normalized_views,
         "view_labels": view_labels,
+        "alert_partial": bool(alert_partial),
         "check_in": check_in,
         "check_out": check_out,
         "interval_minutes": interval_minutes,
@@ -105,7 +109,8 @@ def run_watcher(
         "last_checked": None,
         "next_check": None,
         "latest_results": [],
-        "open_rooms_count": 0
+        "open_rooms_count": 0,
+        "partial_rooms_count": 0
     }
 
     def handle_stop(signum, frame):
@@ -113,19 +118,30 @@ def run_watcher(
         console.print("\n[yellow]Watcher stopped.[/yellow]")
         sys.exit(0)
 
+    def handle_wake(signum, frame):
+        wake_event.set()
+
     signal.signal(signal.SIGTERM, handle_stop)
     signal.signal(signal.SIGINT, handle_stop)
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, handle_wake)
 
     view_banner_line = (
         f"View Filter: [bold magenta]{', '.join(view_labels)}[/bold magenta]\n"
         if view_labels
         else "View Filter: [dim]Any View[/dim]\n"
     )
+    partial_banner_line = (
+        "Alert Mode: [bold cyan]Full + Partial Availability[/bold cyan]\n"
+        if alert_partial
+        else "Alert Mode: [dim]Full Stay Availability Only[/dim]\n"
+    )
     banner = (
         f"[bold cyan]Disney Vacation Club - Availability Watcher[/bold cyan]\n"
         f"Watching: [bold green]{', '.join(normalized_resorts)}[/bold green]\n"
         f"Room Type: [bold yellow]{friendly_room}[/bold yellow]\n"
         f"{view_banner_line}"
+        f"{partial_banner_line}"
         f"Dates: [bold white]{check_in} -> {check_out}[/bold white]\n"
         f"Check Interval: [bold cyan]Every ~{interval_minutes} minutes[/bold cyan]\n"
         f"Alert Channel: [bold magenta]{notifications.get_active_channel_summary()}[/bold magenta]"
@@ -136,6 +152,7 @@ def run_watcher(
 
     try:
         while True:
+            wake_event.clear()
             check_count += 1
             now_str = datetime.now(ET).strftime("%I:%M:%S %p %Z")
             console.print(f"\n[cyan][#{check_count} @ {now_str}][/cyan] Checking DVC availability...")
@@ -161,6 +178,12 @@ def run_watcher(
                     r for r in results
                     if r.get("is_available") and r.get("matches_view", True)
                 ]
+                partial_rooms = [
+                    r for r in results
+                    if (r.get("is_partial") or "partial" in str(r.get("status", "")).lower())
+                    and not r.get("is_available")
+                    and r.get("matches_view", True)
+                ]
                 other_open_rooms = [
                     r for r in results
                     if r.get("is_available") and not r.get("matches_view", True)
@@ -169,20 +192,24 @@ def run_watcher(
                 state_entry["last_checked"] = checked_str
                 state_entry["latest_results"] = results
                 state_entry["open_rooms_count"] = len(open_rooms)
+                state_entry["partial_rooms_count"] = len(partial_rooms)
+
+                current_alert_keys = set()
 
                 if open_rooms:
                     console.print(f"[bold green]🎉 FOUND {len(open_rooms)} AVAILABLE ROOM(S)![/bold green]")
                     state_entry["status"] = "available"
                     state_entry["status_text"] = f"Found {len(open_rooms)} available room(s)!"
                     for r in open_rooms:
-                        room_key = f"{r['resort_code']}_{r['room_type']}_{check_in}_{check_out}"
+                        room_key = f"full_{r['resort_code']}_{r['room_type']}_{check_in}_{check_out}"
+                        current_alert_keys.add(room_key)
                         console.print(
                             f"  👉 [bold green]{r['resort_name']}[/bold green] - "
                             f"{r['room_type']} ({r['points_total']} pts)"
                         )
 
                         # Only notify if not already notified during this availability window
-                        if room_key not in previously_available:
+                        if room_key not in previously_alerted:
                             title = f"DVC Room Available: {r['resort_code']}!"
                             msg = (
                                 f"{r['resort_name']} ({r['room_type']}) is OPEN for "
@@ -193,8 +220,34 @@ def run_watcher(
                                 message=msg,
                                 url="https://disneyvacationclub.disney.go.com/booking/"
                             )
-                            previously_available.add(room_key)
-                else:
+                            previously_alerted.add(room_key)
+
+                if alert_partial and partial_rooms:
+                    if not open_rooms:
+                        console.print(f"[bold cyan]✨ FOUND {len(partial_rooms)} PARTIALLY AVAILABLE ROOM(S)![/bold cyan]")
+                        state_entry["status"] = "partial"
+                        state_entry["status_text"] = f"Found {len(partial_rooms)} partially available room(s)!"
+                    for r in partial_rooms:
+                        room_key = f"partial_{r['resort_code']}_{r['room_type']}_{check_in}_{check_out}"
+                        current_alert_keys.add(room_key)
+                        console.print(
+                            f"  👉 [bold cyan]{r['resort_name']}[/bold cyan] - "
+                            f"{r['room_type']} (Partial, {r['points_total']} pts)"
+                        )
+                        if room_key not in previously_alerted:
+                            title = f"DVC Partial Availability: {r['resort_code']}"
+                            msg = (
+                                f"{r['resort_name']} ({r['room_type']}) has PARTIAL nights open for "
+                                f"{check_in} to {check_out} ({r['points_total']} pts shown). Click to check nights."
+                            )
+                            notifications.notify(
+                                title=title,
+                                message=msg,
+                                url="https://disneyvacationclub.disney.go.com/booking/"
+                            )
+                            previously_alerted.add(room_key)
+
+                if not open_rooms and not (alert_partial and partial_rooms):
                     if other_open_rooms:
                         console.print(
                             f"[dim]No openings matching view filter ({len(other_open_rooms)} other view(s) open but excluded).[/dim]"
@@ -202,22 +255,28 @@ def run_watcher(
                         state_entry["status_text"] = (
                             f"No matching views open ({len(other_open_rooms)} other view(s) excluded)"
                         )
+                    elif partial_rooms:
+                        console.print(
+                            f"[dim]{len(partial_rooms)} partial opening(s) found (partial alerts disabled).[/dim]"
+                        )
+                        state_entry["status_text"] = f"{len(partial_rooms)} partial opening(s) (waiting for full stay)"
                     else:
                         console.print("[dim]No openings found yet (all waitlist/unavailable).[/dim]")
                         state_entry["status_text"] = "No openings found yet (Waitlist Only)"
                     state_entry["status"] = "sleeping"
-                    # If a room was previously available but is now gone, reset tracking
-                    previously_available.clear()
+
+                # Prune keys for rooms that are no longer available so future re-openings notify again
+                previously_alerted.intersection_update(current_alert_keys)
 
             except PermissionError as e:
                 console.print(f"[bold red]Session Error:[/bold red] {e}")
                 state_entry["last_checked"] = datetime.now(ET).strftime("%I:%M:%S %p %Z")
                 state_entry["status"] = "error"
-                state_entry["status_text"] = "Disney session expired. Run 'python dvc.py login'."
+                state_entry["status_text"] = "Disney session expired. Click 'Sign In to Disney' or run 'python dvc.py login'."
                 if not session_alert_sent:
                     notifications.notify(
                         title="DVC Watcher Alert",
-                        message="Your Disney session has expired. Please run 'python dvc.py login' to resume tracking."
+                        message="Your Disney session has expired. Please sign in on the dashboard or run 'python dvc.py login' to resume tracking."
                     )
                     session_alert_sent = True
 
@@ -241,7 +300,8 @@ def run_watcher(
             console.print(f"[dim]Sleeping for {sleep_secs // 60}m {sleep_secs % 60}s... Next check at {next_str}. Press Ctrl+C to stop.[/dim]")
 
             try:
-                time.sleep(sleep_secs)
+                if wake_event.wait(timeout=sleep_secs):
+                    console.print("[cyan]⚡ Immediate re-check triggered![/cyan]")
             except KeyboardInterrupt:
                 console.print("\n[yellow]Watcher stopped by user.[/yellow]")
                 break
@@ -253,6 +313,7 @@ def main():
     parser.add_argument("--resort", default="VWL", help="Resort code(s), comma-separated (e.g., VWL,RIV,BLT)")
     parser.add_argument("--room", default="studio", help="Room type: studio, 1-bed, 2-bed, 3-bed")
     parser.add_argument("--view", default="", help="Optional view filter(s), comma-separated (e.g., resort,preferred,theme-park,savanna)")
+    parser.add_argument("--partial", action="store_true", help="Also alert when partial-stay availability opens up")
     parser.add_argument("--start", required=True, help="Check-in date (YYYY-MM-DD)")
     parser.add_argument("--end", required=True, help="Check-out date (YYYY-MM-DD)")
     parser.add_argument("--interval", type=int, default=15, help="Check interval in minutes (default: 15)")
@@ -269,7 +330,8 @@ def main():
         check_out=args.end,
         interval_minutes=args.interval,
         run_once=args.once,
-        views=views
+        views=views,
+        alert_partial=args.partial
     )
 
 if __name__ == "__main__":

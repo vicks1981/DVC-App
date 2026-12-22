@@ -19,34 +19,21 @@ from rich.table import Table
 from rich.panel import Panel
 
 from date_utils import add_months, subtract_months
+from dvc_constants import (
+    AUTH_STATE_FILE,
+    RESORT_NAMES as RESORT_MAP,
+    ROOM_CODE_MAP,
+    canonical_resort_code,
+    get_resort_name,
+    save_auth_state_locked,
+)
 import notifications
 
 console = Console()
 DIR = Path(__file__).parent
-AUTH_STATE_FILE = DIR / "auth_state.json"
 ET = ZoneInfo("America/New_York")
 
 DVC_BOOKING_URL = "https://disneyvacationclub.disney.go.com/booking/"
-
-RESORT_MAP = {
-    "VWL": "Boulder Ridge Villas at Disney's Wilderness Lodge",
-    "CCV": "Copper Creek Villas & Cabins at Disney's Wilderness Lodge",
-    "BLT": "Bay Lake Tower at Disney's Contemporary Resort",
-    "AKV": "Disney's Animal Kingdom Villas",
-    "BCV": "Disney's Beach Club Villas",
-    "BWV": "Disney's BoardWalk Villas",
-    "OKW": "Disney's Old Key West Resort",
-    "SSR": "Disney's Saratoga Springs Resort & Spa",
-    "PVB": "Disney's Polynesian Villas & Bungalows",
-    "RIV": "Disney's Riviera Resort",
-    "VGF": "The Villas at Disney's Grand Floridian Resort & Spa",
-    "VGC": "The Villas at Disney's Grand Californian Hotel & Spa",
-    "VDH": "The Villas at Disneyland Hotel",
-    "HHI": "Disney's Hilton Head Island Resort",
-    "VB": "Disney's Vero Beach Resort",
-    "AUL": "Aulani, Disney Vacation Club Villas",
-    "CFW": "The Cabins at Disney's Fort Wilderness Resort"
-}
 
 ROOM_TYPES = {
     "studio": "Deluxe Studio",
@@ -80,18 +67,6 @@ RESORT_KEYWORDS = {
     "CFW": ["Fort Wilderness", "Cabins"]
 }
 
-ROOM_CODE_MAP = {
-    "XA": "Deluxe Studio",
-    "ST": "Deluxe Studio",
-    "DS": "Deluxe Studio",
-    "1B": "1-Bedroom Villa",
-    "2B": "2-Bedroom Villa",
-    "3B": "3-Bedroom Grand Villa",
-    "GV": "3-Bedroom Grand Villa",
-    "TOW": "Tower Studio",
-    "CAB": "Cabin",
-}
-
 VIEW_CATEGORIES = [
     {
         "key": "resort",
@@ -111,7 +86,7 @@ VIEW_CATEGORIES = [
     {
         "key": "lake",
         "label": "Lake / Pool / Garden View",
-        "keywords": ["lake view", "water view", "pool/garden", "pool view", "garden view", "garden/pool", "lagoon view"]
+        "keywords": ["lake view", "water view", "pool/garden", "pool view", "garden view", "garden/pool", "garden or pool", "lagoon view"]
     },
     {
         "key": "savanna",
@@ -316,14 +291,14 @@ def _collect_room_metadata_from_json(payload, lookup: dict):
 
 
 def resolve_resort_code(query: str) -> str:
-    """Normalize user input to official 3-letter resort code."""
-    query_upper = query.strip().upper()
-    if query_upper in RESORT_MAP:
-        return query_upper
+    """Normalize user input or Disney API alias (e.g., BWALK) to official 3-letter resort code."""
+    canonical = canonical_resort_code(query)
+    if canonical in RESORT_MAP:
+        return canonical
     for code, name in RESORT_MAP.items():
         if query.lower() in name.lower():
             return code
-    return query_upper
+    return canonical
 
 def check_dvc_availability(
     resorts: list[str],
@@ -577,11 +552,8 @@ def check_dvc_availability(
             except Exception:
                 page.wait_for_timeout(6000)
 
-        # Always persist updated storage state to protect tokens from revoking
-        try:
-            context.storage_state(path=str(AUTH_STATE_FILE))
-        except Exception:
-            pass
+        # Always persist updated storage state atomically under lock to protect tokens from revoking
+        save_auth_state_locked(context, AUTH_STATE_FILE)
 
         # Always extract rendered Angular room cards in DOM to get exact view/category titles
         dom_rooms = []
@@ -655,7 +627,7 @@ def check_dvc_availability(
                 });
             }""")
             for d in dom_rooms:
-                r_code = d.get("resort_code") or (resort_codes[0] if len(resort_codes) == 1 else "")
+                r_code = canonical_resort_code(d.get("resort_code")) or (resort_codes[0] if len(resort_codes) == 1 else "")
                 rm_code = d.get("room_code") or ""
                 rm_name = d.get("room_type") or ""
                 rm_type_key = d.get("type") or ""
@@ -674,8 +646,9 @@ def check_dvc_availability(
         if captured_payload:
             avail_list = captured_payload.get("availability", [])
             for res_item in avail_list:
-                resort_code = str(res_item.get("resortCode", "Unknown")).upper()
-                resort_name = RESORT_MAP.get(resort_code, resort_code)
+                raw_resort_code = str(res_item.get("resortCode", "Unknown")).upper()
+                resort_code = canonical_resort_code(raw_resort_code) or raw_resort_code
+                resort_name = get_resort_name(resort_code)
 
                 # 1. Fully available rooms (instant booking available!)
                 for room in res_item.get("full", []):
@@ -688,6 +661,7 @@ def check_dvc_availability(
                         "room_code": room_code,
                         "room_type": room_name,
                         "is_available": True,
+                        "is_partial": False,
                         "matches_view": matches_view_filter(room_name, normalized_views),
                         "status": "Available",
                         "points_total": points,
@@ -708,6 +682,7 @@ def check_dvc_availability(
                         "room_code": room_code,
                         "room_type": room_name,
                         "is_available": False,
+                        "is_partial": True,
                         "matches_view": matches_view_filter(room_name, normalized_views),
                         "status": "Partial Availability",
                         "points_total": points,
@@ -728,6 +703,7 @@ def check_dvc_availability(
                         "room_code": room_code,
                         "room_type": room_name,
                         "is_available": False,
+                        "is_partial": False,
                         "matches_view": matches_view_filter(room_name, normalized_views),
                         "status": "Waitlist Only",
                         "points_total": points,
@@ -750,6 +726,7 @@ def check_dvc_availability(
                         "room_code": room_code,
                         "room_type": room_name,
                         "is_available": is_available,
+                        "is_partial": False,
                         "matches_view": matches_view_filter(room_name, normalized_views),
                         "status": "Available" if is_available else "Waitlist Only",
                         "points_total": points_total,
@@ -762,8 +739,8 @@ def check_dvc_availability(
         # Fallback: Use rendered Angular room cards in DOM if network payload wasn't intercepted
         if not availability_results and dom_rooms:
             for d in dom_rooms:
-                r_code = d.get("resort_code") or (resort_codes[0] if len(resort_codes) == 1 else "")
-                r_name = RESORT_MAP.get(r_code, r_code)
+                r_code = canonical_resort_code(d.get("resort_code")) or (resort_codes[0] if len(resort_codes) == 1 else "")
+                r_name = get_resort_name(r_code)
                 is_full = d.get("type") == "full"
                 is_part = d.get("type") == "partial"
                 status = "Available" if is_full else ("Partial Availability" if is_part else "Waitlist Only")
@@ -775,6 +752,7 @@ def check_dvc_availability(
                     "room_code": d.get("room_code", ""),
                     "room_type": rm_name,
                     "is_available": is_full,
+                    "is_partial": is_part,
                     "matches_view": matches_view_filter(rm_name, normalized_views),
                     "status": status,
                     "points_total": pts,
@@ -787,13 +765,14 @@ def check_dvc_availability(
         # If no results parsed from network payload or DOM, report requested resorts as Waitlist Only
         if not availability_results:
             for code in resort_codes:
-                resort_name = RESORT_MAP.get(code, code)
+                resort_name = get_resort_name(code)
                 availability_results.append({
                     "resort_code": code,
                     "resort_name": resort_name,
                     "room_code": "",
                     "room_type": room_category,
                     "is_available": False,
+                    "is_partial": False,
                     "matches_view": matches_view_filter(room_category, normalized_views),
                     "status": "Waitlist Only",
                     "points_total": 0,

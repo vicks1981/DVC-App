@@ -15,9 +15,10 @@ from playwright.sync_api import sync_playwright
 from rich.console import Console
 from rich.panel import Panel
 
+from dvc_constants import AUTH_STATE_FILE, save_auth_state_locked
+
 console = Console()
 
-AUTH_STATE_FILE = Path(__file__).parent / "auth_state.json"
 DVC_URL = "https://disneyvacationclub.disney.go.com/"
 DVC_SIGNIN_URL = "https://disneyvacationclub.disney.go.com/sign-in/"
 
@@ -92,7 +93,8 @@ def main():
             sys.exit(1)
 
         console.print("[yellow]Capturing authentication state...[/yellow]")
-        storage = context.storage_state(path=str(AUTH_STATE_FILE))
+        save_auth_state_locked(context, AUTH_STATE_FILE)
+        storage = context.storage_state()
         
         # Verify that cookies were captured
         cookies = storage.get("cookies", [])

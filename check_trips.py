@@ -19,30 +19,11 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 
+from dvc_constants import AUTH_STATE_FILE, RESORT_NAMES, ROOM_CODE_MAP, get_resort_name
+
 console = Console()
 
-AUTH_STATE_FILE = Path(__file__).parent / "auth_state.json"
 DVC_HOME_URL = "https://disneyvacationclub.disney.go.com/home/"
-
-RESORT_NAMES = {
-    "VWL": "Boulder Ridge Villas at Disney's Wilderness Lodge",
-    "CCV": "Copper Creek Villas & Cabins at Disney's Wilderness Lodge",
-    "BLT": "Bay Lake Tower at Disney's Contemporary Resort",
-    "AKV": "Disney's Animal Kingdom Villas",
-    "BCV": "Disney's Beach Club Villas",
-    "BWV": "Disney's BoardWalk Villas",
-    "OKW": "Disney's Old Key West Resort",
-    "SSR": "Disney's Saratoga Springs Resort & Spa",
-    "PVB": "Disney's Polynesian Villas & Bungalows",
-    "RIV": "Disney's Riviera Resort",
-    "VGF": "The Villas at Disney's Grand Floridian Resort & Spa",
-    "VGC": "The Villas at Disney's Grand Californian Hotel & Spa",
-    "VDH": "The Villas at Disneyland Hotel",
-    "HHI": "Disney's Hilton Head Island Resort",
-    "VB": "Disney's Vero Beach Resort",
-    "AUL": "Aulani, Disney Vacation Club Villas",
-    "CFW": "The Cabins at Disney's Fort Wilderness Resort"
-}
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Check upcoming and past DVC reservations.")
@@ -50,18 +31,6 @@ def parse_args():
     parser.add_argument("--json", action="store_true", help="Output raw trip data as JSON.")
     parser.add_argument("--debug", action="store_true", help="Save debug screenshot and page HTML.")
     return parser.parse_args()
-
-ROOM_CODE_MAP = {
-    "XA": "Deluxe Studio",
-    "ST": "Deluxe Studio",
-    "DS": "Deluxe Studio",
-    "1B": "1-Bedroom Villa",
-    "2B": "2-Bedroom Villa",
-    "3B": "3-Bedroom Grand Villa",
-    "GV": "3-Bedroom Grand Villa",
-    "TOW": "Tower Studio",
-    "CAB": "Cabin",
-}
 
 def parse_reservation_item(res):
     """Normalize reservation dictionary from API or DOM (including nested stayDetails)."""
@@ -76,7 +45,7 @@ def parse_reservation_item(res):
         or stay.get("resortName")
         or res.get("destinationName")
         or res.get("resortName")
-        or RESORT_NAMES.get(resort_code, resort_code or "Unknown Resort")
+        or get_resort_name(resort_code)
     )
     
     check_in = stay.get("checkInDate") or res.get("checkInDate") or res.get("arrivalDate") or res.get("startDate", "N/A")

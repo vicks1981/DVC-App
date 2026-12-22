@@ -14,7 +14,7 @@ Supports two calculation modes:
 import sys
 import json
 import argparse
-from datetime import datetime, date, time
+from datetime import datetime, date, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from rich.console import Console
@@ -141,7 +141,7 @@ def main():
     else:
         # Mode 1: Today's Farthest Bookable Check-In Dates
         # If it is before 8:00 AM ET today, today's new window hasn't unlocked yet
-        effective_date = today_et if now_et.hour >= 8 else subtract_months(today_et, 0)
+        effective_date = today_et if now_et.hour >= 8 else (today_et - timedelta(days=1))
         
         farthest_11m = add_months(effective_date, 11)
         farthest_7m = add_months(effective_date, 7)

@@ -31,6 +31,7 @@ def get_data():
             data = dvc_service.fetch_live_data()
         except Exception as e:
             return jsonify({"error": str(e), "session_expired": True}), 500
+    data["today_windows"] = dvc_service.calculate_windows()
     data["watchers"] = dvc_service.get_active_watchers()
     data["notification_settings"] = notifications.get_notification_settings()
     return jsonify(data)
@@ -39,6 +40,7 @@ def get_data():
 def refresh_data():
     try:
         data = dvc_service.fetch_live_data()
+        data["today_windows"] = dvc_service.calculate_windows()
         data["watchers"] = dvc_service.get_active_watchers()
         data["notification_settings"] = notifications.get_notification_settings()
         return jsonify(data)
@@ -51,6 +53,8 @@ def refresh_data():
 def login_disney():
     try:
         data = dvc_service.interactive_login_and_sync()
+        data["today_windows"] = dvc_service.calculate_windows()
+        data["woken_watchers"] = dvc_service.wake_errored_watchers()
         data["watchers"] = dvc_service.get_active_watchers()
         data["notification_settings"] = notifications.get_notification_settings()
         return jsonify(data)
@@ -106,11 +110,19 @@ def create_watcher():
             check_in=payload.get("check_in", ""),
             check_out=payload.get("check_out", ""),
             interval=int(payload.get("interval", 15)),
-            views=payload.get("views", "")
+            views=payload.get("views", ""),
+            alert_partial=bool(payload.get("alert_partial", False))
         )
         return jsonify(result)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+@app.route("/api/watchers/<watcher_id>/check", methods=["POST"])
+def check_watcher_now(watcher_id):
+    woken = dvc_service.wake_watcher(watcher_id)
+    if not woken:
+        return jsonify({"error": "Watcher is not running or could not be signaled."}), 404
+    return jsonify({"status": "triggered", "id": watcher_id})
 
 @app.route("/api/watchers/<watcher_id>", methods=["DELETE"])
 def delete_watcher(watcher_id):

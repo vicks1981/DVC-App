@@ -8,7 +8,9 @@ from zoneinfo import ZoneInfo
 
 import availability
 import booking_windows
+import dvc_constants
 import dvc_service
+import notifications
 from date_utils import add_months, subtract_months
 
 ET = ZoneInfo("America/New_York")
@@ -49,11 +51,42 @@ class AvailabilityHelpersTests(unittest.TestCase):
         self.assertEqual(availability.resolve_resort_code("vwl"), "VWL")
         self.assertEqual(availability.resolve_resort_code("Riviera"), "RIV")
         self.assertEqual(availability.resolve_resort_code("BoardWalk"), "BWV")
+        self.assertEqual(availability.resolve_resort_code("BWALK"), "BWV")
+        self.assertEqual(dvc_constants.get_resort_name("BWALK"), "Disney's BoardWalk Villas")
 
     def test_friendly_room_name(self) -> None:
         self.assertEqual(availability.friendly_room_name("XA", "Deluxe Studio"), "Deluxe Studio (XA)")
         self.assertEqual(availability.friendly_room_name("1B", "1-Bedroom"), "1-Bedroom Villa (1B)")
         self.assertEqual(availability.friendly_room_name("", "Deluxe Studio"), "Deluxe Studio")
+
+    def test_view_filtering(self) -> None:
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Resort View", ["resort"]))
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Standard View", ["resort"]))
+        self.assertFalse(availability.matches_view_filter("Deluxe Studio - Preferred View", ["resort"]))
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Preferred View", ["preferred"]))
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Garden or Pool View", ["lake"]))
+        self.assertFalse(availability.matches_view_filter("Deluxe Studio - Garden or Pool View", ["resort"]))
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Boardwalk View", ["boardwalk"]))
+        self.assertTrue(availability.matches_view_filter("Deluxe Studio - Savanna View", []))
+
+    def test_extract_room_label_enrichment(self) -> None:
+        dom_lookup = {
+            ("code", "BLT", "XB"): "Deluxe Studio - Preferred View",
+            ("pts", "BWV", "partial", 11): "Deluxe Studio - Resort View",
+        }
+        api_lookup = {("AKV", "SV"): "Deluxe Studio - Savanna View"}
+        self.assertEqual(
+            availability._extract_room_label({"roomCode": "XB"}, "BLT", "waitlist", 60, "Deluxe Studio", dom_lookup, api_lookup),
+            "Deluxe Studio - Preferred View",
+        )
+        self.assertEqual(
+            availability._extract_room_label({"roomCode": "ZA"}, "BWV", "partial", 11, "Deluxe Studio", dom_lookup, api_lookup),
+            "Deluxe Studio - Resort View",
+        )
+        self.assertEqual(
+            availability._extract_room_label({"roomCode": "SV"}, "AKV", "full", 55, "Deluxe Studio", dom_lookup, api_lookup),
+            "Deluxe Studio - Savanna View",
+        )
 
 
 class DvcServiceTests(unittest.TestCase):
@@ -64,11 +97,20 @@ class DvcServiceTests(unittest.TestCase):
         self.assertTrue(result["home_resort_11m"]["opens_at_iso"].startswith("2026-11-15T08:00:00"))
         self.assertTrue(result["other_resorts_7m"]["opens_at_iso"].startswith("2027-03-15T08:00:00"))
 
-    def test_calculate_windows_today_mode(self) -> None:
-        result = dvc_service.calculate_windows()
-        self.assertEqual(result["mode"], "today")
-        self.assertIn("farthest_11m_iso", result)
-        self.assertIn("farthest_7m_iso", result)
+    def test_calculate_windows_today_mode_before_and_after_8am(self) -> None:
+        before_8am = datetime(2026, 12, 22, 7, 30, tzinfo=ET)
+        after_8am = datetime(2026, 12, 22, 8, 5, tzinfo=ET)
+
+        res_before = dvc_service.calculate_windows(now_et=before_8am)
+        res_after = dvc_service.calculate_windows(now_et=after_8am)
+
+        self.assertTrue(res_before["before_8am_et"])
+        self.assertEqual(res_before["farthest_11m_iso"], "2027-11-21")
+        self.assertEqual(res_before["farthest_7m_iso"], "2027-07-21")
+
+        self.assertFalse(res_after["before_8am_et"])
+        self.assertEqual(res_after["farthest_11m_iso"], "2027-11-22")
+        self.assertEqual(res_after["farthest_7m_iso"], "2027-07-22")
 
     def test_format_trip_date(self) -> None:
         self.assertEqual(dvc_service._format_trip_date("2027-07-14"), "Jul 14, 2027")
@@ -79,7 +121,7 @@ class DvcServiceTests(unittest.TestCase):
         raw = {
             "reservationNumber": "491002345678",
             "stayDetails": {
-                "resortCode": "VWL",
+                "resortCode": "BWALK",
                 "checkInDate": "2027-10-15",
                 "checkOutDate": "2027-10-20",
                 "roomType": "1B",
@@ -88,13 +130,20 @@ class DvcServiceTests(unittest.TestCase):
             },
         }
         norm = dvc_service._normalize_reservation(raw)
-        self.assertEqual(norm["resort_code"], "VWL")
-        self.assertIn("Boulder Ridge", norm["resort"])
+        self.assertEqual(norm["resort_code"], "BWV")
+        self.assertIn("BoardWalk", norm["resort"])
         self.assertEqual(norm["check_in"], "Oct 15, 2027")
         self.assertEqual(norm["check_out"], "Oct 20, 2027")
         self.assertEqual(norm["room_type"], "1-Bedroom Villa")
         self.assertEqual(norm["points"], 145)
         self.assertEqual(norm["nights"], 5)
+
+    def test_notification_recipient_parsing(self) -> None:
+        self.assertEqual(
+            notifications.get_imessage_recipients("+15551234567, user@icloud.com "),
+            ["+15551234567", "user@icloud.com"],
+        )
+        self.assertEqual(notifications.get_imessage_recipients(""), [])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ flowchart LR
     B --> C["Headless Playwright Engine<br/>(dvc_service.py / availability.py)"]
     C --> D["Unified CLI<br/>(dvc.py + Rich UI)"]
     C --> E["Local Flask Dashboard<br/>(app.py :5050)"]
-    C --> F["Interval Room Watcher<br/>(watcher.py -> macOS / Discord / Telegram)"]
+    C --> F["Interval Room Watcher<br/>(watcher.py -> macOS / iMessage / Discord / Telegram)"]
 ```
 
 ---
@@ -27,7 +27,7 @@ flowchart LR
 - **Points & Contract Tracking:** Captures points balances across Use Years, contracts, and resorts (banked, borrowed, available) with Member ID privacy toggle in the web UI.
 - **Trip History & Normalization:** Parses upcoming and past 12-month reservations across nested API payloads and DOM fallbacks.
 - **11-Month & 7-Month Booking Window Calculator (`booking_windows.py`):** Exact Eastern Time 8:00 AM window calculations with month-end/leap-year clamping and live countdowns.
-- **Live Room Availability & Background Watcher (`availability.py`, `watcher.py`):** Monitors target resorts and room categories on an interval with native macOS, Discord, or Telegram alerts and lock-file coordination.
+- **Live Room Availability & Background Watcher (`availability.py`, `watcher.py`):** Monitors target resorts, room sizes, and specific room views (Resort View, Preferred View, Theme Park View, Savanna View, etc.) with optional partial-availability alerts, instant Check Now triggers, and native macOS, iMessage, Discord, or Telegram alerts.
 - **Persistent 2FA Sessions & Auto Re-Login Recovery:** Authenticate once interactively with 2FA; subsequent CLI, web, and watcher runs execute 100% headlessly and gracefully flag expired sessions.
 
 ---
@@ -68,9 +68,9 @@ python dvc.py all
 python dvc.py windows
 python dvc.py windows --date 2027-10-15
 
-# Search live room availability & start background alert watcher
-python dvc.py search --resort VWL,RIV --room studio --start 2027-10-15 --end 2027-10-20
-python dvc.py watch --resort VWL --room studio --start 2027-10-15 --end 2027-10-20 --interval 15
+# Search live room availability & start background alert watcher (with optional view & partial filters)
+python dvc.py search --resort VWL,RIV --room studio --view resort,preferred --start 2027-10-15 --end 2027-10-20
+python dvc.py watch --resort BWV --room studio --view resort --partial --start 2027-10-15 --end 2027-10-20 --interval 15
 
 # Launch local Flask dashboard (http://localhost:5050)
 python dvc.py web

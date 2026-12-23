@@ -342,8 +342,8 @@ def _build_result_data(
     }
 
 
-def fetch_live_data():
-    """Run headless Playwright to fetch fresh Points and Trips data."""
+def _fetch_live_data_once():
+    """Run headless Playwright to fetch fresh Points and Trips data (single attempt)."""
     if not AUTH_STATE_FILE.exists():
         raise PermissionError("auth_state.json not found. Please sign in to Disney first.")
 
@@ -452,6 +452,18 @@ def fetch_live_data():
     return result_data
 
 
+def fetch_live_data():
+    """Fetch fresh Points & Trips data, automatically re-logging in via Keychain if session expired."""
+    try:
+        return _fetch_live_data_once()
+    except PermissionError:
+        import auto_login
+        if not auto_login.has_disney_credentials():
+            raise
+        auto_login.perform_auto_login(headed=False)
+        return _fetch_live_data_once()
+
+
 def interactive_login_and_sync() -> dict:
     """
     Launch a visible browser window for the user to log into Disney Vacation Club.
@@ -555,6 +567,13 @@ def interactive_login_and_sync() -> dict:
                 dashboard_plans_text = section.inner_text()
             if not api_reservations:
                 api_reservations.extend(_extract_dom_reservations(page))
+        except Exception:
+            pass
+
+        # Also visit DVC Booking Portal so booking-portal auth cookies are refreshed for watchers
+        try:
+            page.goto("https://disneyvacationclub.disney.go.com/booking/", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_selector("app-booking, app-datepicker-range", timeout=10000)
         except Exception:
             pass
 

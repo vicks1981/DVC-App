@@ -35,19 +35,20 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Commands:
-  points   Check points balance breakdown by Use Year
-  trips    Check upcoming vacations & past reservations (last year)
-  windows  Calculate 11-month and 7-month booking windows
-  search   One-off room availability check for resort(s) and dates
-  watch    Start live room availability tracker and alert daemon
-  web      Launch local web dashboard in your browser (http://localhost:5050)
-  all      Check both points and trips
-  login    Run interactive login to refresh auth_state.json
+  points      Check points balance breakdown by Use Year
+  trips       Check upcoming vacations & past reservations (last year)
+  windows     Calculate 11-month and 7-month booking windows
+  search      One-off room availability check for resort(s) and dates
+  watch       Start live room availability tracker and alert daemon
+  web         Launch local web dashboard in your browser (http://localhost:5050)
+  all         Check both points and trips
+  login       Run interactive login to refresh auth_state.json
+  auto-login  Configure or test macOS Keychain automated Disney re-login + Gmail 2FA
         """
     )
     parser.add_argument(
         "command",
-        choices=["points", "trips", "windows", "search", "watch", "web", "all", "login"],
+        choices=["points", "trips", "windows", "search", "watch", "web", "all", "login", "auto-login"],
         help="Action to perform"
     )
     parser.add_argument("--headed", action="store_true", help="Run browser visibly")
@@ -67,6 +68,8 @@ Commands:
 
     if args.command == "login":
         run_script("login.py", forward_args)
+    elif args.command == "auto-login":
+        run_script("auto_login.py", forward_args)
     elif args.command == "points":
         run_script("check_points.py", forward_args)
     elif args.command == "trips":

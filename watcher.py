@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 import availability
+import auto_login
 import notifications
 
 console = Console()
@@ -163,14 +164,37 @@ def run_watcher(
             _update_watcher_state(watcher_id, state_entry)
 
             try:
-                data = availability.check_dvc_availability(
-                    resorts=normalized_resorts,
-                    check_in=check_in,
-                    check_out=check_out,
-                    room_type=room_type,
-                    headed=False,
-                    views=normalized_views
-                )
+                try:
+                    data = availability.check_dvc_availability(
+                        resorts=normalized_resorts,
+                        check_in=check_in,
+                        check_out=check_out,
+                        room_type=room_type,
+                        headed=False,
+                        views=normalized_views
+                    )
+                except PermissionError:
+                    # Attempt automatic headless re-login if Keychain credentials are saved
+                    if not auto_login.has_disney_credentials():
+                        raise
+                    console.print("[yellow]Disney session expired — attempting automatic Keychain re-login...[/yellow]")
+                    state_entry["status"] = "checking"
+                    state_entry["status_text"] = "Session expired — running automatic Disney re-login..."
+                    _update_watcher_state(watcher_id, state_entry)
+
+                    login_res = auto_login.perform_auto_login(headed=False)
+                    console.print(f"[green]✓ Auto-login succeeded ({login_res.get('status')})! Retrying check...[/green]")
+                    state_entry["status_text"] = "Auto-login succeeded — checking DVC availability..."
+                    _update_watcher_state(watcher_id, state_entry)
+
+                    data = availability.check_dvc_availability(
+                        resorts=normalized_resorts,
+                        check_in=check_in,
+                        check_out=check_out,
+                        room_type=room_type,
+                        headed=False,
+                        views=normalized_views
+                    )
                 session_alert_sent = False  # Reset session alert if successful
 
                 results = data.get("results", [])

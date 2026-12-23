@@ -13,6 +13,7 @@ from flask import Flask, render_template, jsonify, request
 from rich.console import Console
 from rich.panel import Panel
 
+import auto_login
 import dvc_service
 import notifications
 
@@ -34,6 +35,7 @@ def get_data():
     data["today_windows"] = dvc_service.calculate_windows()
     data["watchers"] = dvc_service.get_active_watchers()
     data["notification_settings"] = notifications.get_notification_settings()
+    data["autologin_settings"] = auto_login.get_credentials_status()
     return jsonify(data)
 
 @app.route("/api/refresh", methods=["POST"])
@@ -43,6 +45,7 @@ def refresh_data():
         data["today_windows"] = dvc_service.calculate_windows()
         data["watchers"] = dvc_service.get_active_watchers()
         data["notification_settings"] = notifications.get_notification_settings()
+        data["autologin_settings"] = auto_login.get_credentials_status()
         return jsonify(data)
     except PermissionError as e:
         return jsonify({"error": str(e), "session_expired": True}), 401
@@ -57,9 +60,76 @@ def login_disney():
         data["woken_watchers"] = dvc_service.wake_errored_watchers()
         data["watchers"] = dvc_service.get_active_watchers()
         data["notification_settings"] = notifications.get_notification_settings()
+        data["autologin_settings"] = auto_login.get_credentials_status()
         return jsonify(data)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+@app.route("/api/autologin/settings", methods=["GET"])
+def get_autologin_settings():
+    return jsonify(auto_login.get_credentials_status())
+
+@app.route("/api/autologin/settings", methods=["POST"])
+def save_autologin_settings():
+    payload = request.get_json(silent=True) or {}
+    try:
+        status = auto_login.save_credentials(
+            dvc_email=payload.get("dvc_email"),
+            dvc_password=payload.get("dvc_password"),
+            gmail_email=payload.get("gmail_email"),
+            gmail_app_password=payload.get("gmail_app_password"),
+        )
+        return jsonify(status)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/autologin/settings", methods=["DELETE"])
+def clear_autologin_settings():
+    try:
+        status = auto_login.clear_credentials()
+        return jsonify(status)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/autologin/test-imap", methods=["POST"])
+def test_autologin_imap():
+    payload = request.get_json(silent=True) or {}
+    res = auto_login.test_gmail_imap(
+        gmail_email=payload.get("gmail_email"),
+        gmail_app_password=payload.get("gmail_app_password"),
+    )
+    if not res.get("ok"):
+        return jsonify({"error": res.get("error", "Gmail IMAP test failed.")}), 400
+    return jsonify(res)
+
+@app.route("/api/autologin/test", methods=["POST"])
+def test_autologin():
+    payload = request.get_json(silent=True) or {}
+    # Auto-save any credentials currently entered in the form before testing
+    if any(payload.get(k) for k in ("dvc_email", "dvc_password", "gmail_email", "gmail_app_password")):
+        try:
+            auto_login.save_credentials(
+                dvc_email=payload.get("dvc_email") or None,
+                dvc_password=payload.get("dvc_password") or None,
+                gmail_email=payload.get("gmail_email") or None,
+                gmail_app_password=payload.get("gmail_app_password") or None,
+            )
+        except Exception as e:
+            return jsonify({"error": str(e)}), 400
+    try:
+        res = auto_login.perform_auto_login(headed=False, force=True)
+        woken = dvc_service.wake_errored_watchers()
+        return jsonify({
+            "status": "ok",
+            "result": res,
+            "woken_watchers": woken,
+            "autologin_settings": auto_login.get_credentials_status(),
+        })
+    except Exception as e:
+        return jsonify({
+            "error": str(e),
+            "autologin_settings": auto_login.get_credentials_status(),
+        }), 400
 
 @app.route("/api/notifications/settings", methods=["GET"])
 def get_notification_settings():

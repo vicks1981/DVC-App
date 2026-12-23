@@ -6,6 +6,7 @@ import unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+import auto_login
 import availability
 import booking_windows
 import dvc_constants
@@ -144,6 +145,18 @@ class DvcServiceTests(unittest.TestCase):
             ["+15551234567", "user@icloud.com"],
         )
         self.assertEqual(notifications.get_imessage_recipients(""), [])
+
+    def test_extract_otp_code_from_disney_emails(self) -> None:
+        self.assertEqual(
+            auto_login.extract_otp_code("Your MyDisney one-time passcode is 482913. It expires in 15 minutes."),
+            "482913",
+        )
+        html_body = (
+            '<html><head><style>.btn { color: #123456; background: #654321; }</style></head>'
+            '<body><p>Enter this verification code to sign in:</p><h1>907341</h1></body></html>'
+        )
+        self.assertEqual(auto_login.extract_otp_code(html_body), "907341")
+        self.assertEqual(auto_login.extract_otp_code("No code in this message"), "")
 
 
 if __name__ == "__main__":

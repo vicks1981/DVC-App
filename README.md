@@ -28,7 +28,7 @@ flowchart LR
 - **Trip History & Normalization:** Parses upcoming and past 12-month reservations across nested API payloads and DOM fallbacks.
 - **11-Month & 7-Month Booking Window Calculator (`booking_windows.py`):** Exact Eastern Time 8:00 AM window calculations with month-end/leap-year clamping and live countdowns.
 - **Live Room Availability & Background Watcher (`availability.py`, `watcher.py`):** Monitors target resorts, room sizes, and specific room views (Resort View, Preferred View, Theme Park View, Savanna View, etc.) with optional partial-availability alerts, instant Check Now triggers, and native macOS, iMessage, Discord, or Telegram alerts.
-- **Persistent 2FA Sessions & Auto Re-Login Recovery:** Authenticate once interactively with 2FA; subsequent CLI, web, and watcher runs execute 100% headlessly and gracefully flag expired sessions.
+- **Persistent 2FA Sessions & Automatic Keychain Re-Login (`auto_login.py`):** Optionally store Disney credentials and a Gmail App Password encrypted inside **macOS Keychain** so background watchers automatically refresh expired ~24-hour sessions and read 6-digit MyDisney email passcodes via Gmail IMAP unattended.
 
 ---
 

@@ -389,15 +389,28 @@ def check_dvc_availability(
 
         page.on("response", handle_response)
 
-        # 1. Navigate to booking
+        def _is_login_redirect() -> bool:
+            cur = (page.url or "").lower()
+            if any(k in cur for k in ("login.disney.com", "sign-in", "registerdisney")):
+                return True
+            try:
+                loc = page.locator("#lookupValue, #InputIdentityFlowValue")
+                if loc.count() > 0 and loc.first.is_visible():
+                    return True
+            except Exception:
+                pass
+            return False
+
+        # 1. Navigate to booking and wait specifically for the calendar (not the outer app-booking shell
+        #    which mounts before Angular's auth guard redirects expired sessions to login.disney.com)
         page.goto(DVC_BOOKING_URL, wait_until="domcontentloaded", timeout=45000)
         try:
-            page.wait_for_selector("app-booking, app-datepicker-range", timeout=12000)
+            page.wait_for_selector("app-datepicker-range, #lookupValue, #InputIdentityFlowValue", timeout=18000)
         except Exception:
             pass
 
         # Check if redirected to login
-        if "login.disney.com" in page.url.lower() or "sign-in" in page.url.lower():
+        if _is_login_redirect():
             browser.close()
             raise PermissionError(
                 "Disney session expired or requires booking authorization. "
@@ -422,6 +435,12 @@ def check_dvc_availability(
         ci_button = page.locator(f"a[aria-label*='{ci_date.strftime('%B')} {ci_date.day}, {ci_date.year}']")
         attempts = 0
         while ci_button.count() == 0 and attempts < 12:
+            if _is_login_redirect():
+                browser.close()
+                raise PermissionError(
+                    "Disney session expired during booking calendar load. "
+                    "Please run 'python dvc.py login' to refresh your session."
+                )
             next_month = page.locator("button[aria-label='Next Month']")
             if next_month.count() > 0 and next_month.is_visible():
                 # Don't click disabled next month button
@@ -442,7 +461,13 @@ def check_dvc_availability(
             ci_button.first.click()
             page.wait_for_timeout(500)
         else:
+            was_login = _is_login_redirect()
+            has_calendar = page.locator("app-datepicker-range").count() > 0
             browser.close()
+            if was_login or not has_calendar:
+                raise PermissionError(
+                    "Disney booking calendar did not load (session expired or redirected to sign-in)."
+                )
             raise ValueError(f"Could not locate check-in date ({ci_date.strftime('%B %d, %Y')}) on the booking calendar.")
         
         co_button = page.locator(f"a[aria-label*='{co_date.strftime('%B')} {co_date.day}, {co_date.year}']")

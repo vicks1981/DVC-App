@@ -483,14 +483,14 @@ def _is_on_otp_screen(scope) -> bool:
 
 
 def _is_booking_authorized(page) -> bool:
-    """Return True if Playwright is currently on the authorized DVC booking page."""
+    """Return True if Playwright is currently on the authorized DVC booking calendar."""
     cur = (page.url or "").lower()
     if "sign-in" in cur or "login.disney" in cur or "registerdisney" in cur:
         return False
     if "disneyvacationclub.disney.go.com/booking" not in cur:
         return False
     try:
-        if page.locator("app-booking, app-datepicker-range").count() > 0:
+        if page.locator("app-datepicker-range").count() > 0:
             return True
     except Exception:
         pass
@@ -671,7 +671,7 @@ def perform_auto_login(headed: bool = False, force: bool = False) -> dict:
                     # One final direct navigation to /booking/ in case redirect finished late
                     try:
                         page.goto(DVC_BOOKING_URL, wait_until="domcontentloaded", timeout=30000)
-                        page.wait_for_selector("app-booking, app-datepicker-range", timeout=10000)
+                        page.wait_for_selector("app-datepicker-range", timeout=15000)
                     except Exception:
                         pass
 
